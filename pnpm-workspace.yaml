@@ -1,0 +1,10 @@
+allowBuilds:
+  '@parcel/watcher': true
+  esbuild: true
+  sharp: true
+
+overrides:
+  tinypool: 1.0.0
+  undici: 5.20.0
+  fast-xml-parser: 4.5.7
+
