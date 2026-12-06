@@ -225,6 +225,24 @@ defineRender(() => {
                   </PopConfirm>
                 ) : null}
 
+                <BaseButton disabled={props.readonly} onClick={() => !props.readonly && emit('import')}>
+                  {$t('import')}
+                </BaseButton>
+                <BaseButton
+                  loading={props.exportXlsxLoading}
+                  disabled={!params.list.length}
+                  onClick={() => emit('exportXlsx')}
+                >
+                  {$t('export_as_xlsx')}
+                </BaseButton>
+                <BaseButton
+                  loading={props.exportJsonLoading}
+                  disabled={!params.list.length}
+                  onClick={() => emit('exportJson')}
+                >
+                  {$t('export_as_json')}
+                </BaseButton>
+
                 <BaseIcon
                   disabled={props.readonly}
                   title={props.readonly ? props.readonlyTip : $t('batch_delete')}
