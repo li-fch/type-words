@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, watch } from 'vue'
 import { useSettingStore } from '@/core/stores/setting'
 import { getShortcutKey, useEventListener } from '@/core/hooks/event'
 import { checkAndUpgradeSaveDict, checkAndUpgradeSaveSetting, cloneDeep, isEmpty, loadJsLib } from '@/core/utils'
@@ -19,7 +19,6 @@ import { get, set } from 'idb-keyval'
 import { useRuntimeStore } from '@/core/stores/runtime'
 import { useExport } from '@/core/hooks/export'
 import Log from '@/components/setting/Log.vue'
-import About from '@/components/About.vue'
 import CommonSetting from '@/components/setting/CommonSetting.vue'
 import FsrsSetting from '@/components/setting/FsrsSetting.vue'
 import ArticleSetting from '@/components/setting/ArticleSetting.vue'
@@ -28,10 +27,8 @@ import SoundSetting from '@/components/setting/SoundSetting.vue'
 import { checkAndUpgradePracticeWordCache, PRACTICE_ARTICLE_CACHE, PRACTICE_WORD_CACHE } from '@/core/utils/cache'
 import { useDataSyncPersistence } from '@/core/composables/useDataSyncPersistence'
 import SettingItem from '@/components/setting/SettingItem.vue'
-import { Supabase } from '@/core/utils/supabase.ts'
+import { GistSync } from '@/core/utils/gistSync.ts'
 import BackupGateDialog from '@/components/dialog/BackupGateDialog.vue'
-
-import { createClient } from '@supabase/supabase-js'
 import { useRoute } from 'vue-router'
 import type { BackupData, Snapshot } from '@/core'
 
@@ -65,10 +62,6 @@ const settingStore = useSettingStore()
 const runtimeStore = useRuntimeStore()
 const store = useBaseStore()
 const dataSyncPersistence = useDataSyncPersistence()
-
-const config = useRuntimeConfig()
-const gitLastCommitHash = ref(config?.public?.latestCommitHash)
-const gitLastCommitTime = ref(config?.public?.latestCommitTime)
 
 let editShortcutKey = $ref('')
 
@@ -240,7 +233,7 @@ async function importJson(str: string) {
       }
     }
     //需在调同步方法前面，同步方法可能报错
-    let hasRemote = Supabase.check()
+    let hasRemote = GistSync.check()
     runtimeStore.globalLoading = true
     const pushOk = await dataSyncPersistence.forcePushLocalDataToRemote(data)
     runtimeStore.globalLoading = false
@@ -315,7 +308,7 @@ async function importData(e) {
 
 let showBackupGate = $ref(false)
 let showHistoryDialog = $ref(false)
-let pendingNextAction = $ref<'import' | 'supabase_save' | 'restore_history' | ''>('')
+let pendingNextAction = $ref<'import' | 'gist_save' | 'restore_history' | ''>('')
 let historyBackups = $ref<HistoryBackupMeta[]>([])
 let restoreTarget = $ref<HistoryBackupMeta | null>(null)
 let restoreLoading = $ref(false)
@@ -353,10 +346,10 @@ function openHistoryRestoreGate(item: HistoryBackupMeta) {
   openGate('restore_history')
 }
 
-function openSupabaseSaveGate() {
+function openGistSaveGate() {
   sbFormRef?.validate(valid => {
     if (!valid) return
-    openGate('supabase_save')
+    openGate('gist_save')
   })
 }
 
@@ -378,7 +371,7 @@ async function restoreHistoryData() {
     upgradeImportedPracticeWordCache(data)
 
     //需在调同步方法前面，同步方法可能报错
-    let hasRemote = Supabase.check()
+    let hasRemote = GistSync.check()
     runtimeStore.globalLoading = true
     const pushOk = await dataSyncPersistence.forcePushLocalDataToRemote(data)
     runtimeStore.globalLoading = false
@@ -417,14 +410,14 @@ async function onSbFirstSyncChoice(action: 'push_local' | 'pull_remote') {
       if (!ok) throw new Error(t('pull_remote_failed'))
       Toast.success(t('pull_remote_success'))
     }
-    Supabase.setStatus('success')
-    sbStatus = Supabase.getStatus()
-    Supabase.saveConfig(sbForm?.url, sbForm?.key)
+    GistSync.setStatus('success')
+    sbStatus = GistSync.getStatus()
+    GistSync.saveConfig(sbForm?.token, sbForm?.gistId)
     showSbFirstSyncChoiceDialog = false
   } catch (error) {
     const msg = (error as Error)?.message ?? String(error)
-    Supabase.setStatus('error', msg)
-    sbStatus = Supabase.getStatus()
+    GistSync.setStatus('error', msg)
+    sbStatus = GistSync.getStatus()
     Toast.error(t('sync_error_with_msg') + msg)
   } finally {
     sbSyncChoiceLoading = false
@@ -439,30 +432,41 @@ function transferOk() {
 
 async function clearAllData() {
   await dataSyncPersistence.clear()
-  Supabase.removeConfig()
-  sbForm.url = ''
-  sbForm.key = ''
+  GistSync.removeConfig()
+  sbForm.token = ''
+  sbForm.gistId = ''
   sbStatus = { status: 'idle', statusMessage: undefined }
   Toast.success(t('clear_success'))
 }
 
 let sbFormRef = $ref<FormType>()
-const initialSbConfig = Supabase.getConfig()
+const initialSbConfig = GistSync.getConfig()
 let sbForm = $ref({
-  url: initialSbConfig?.url ?? '',
-  key: initialSbConfig?.key ?? '',
+  token: initialSbConfig?.token ?? '',
+  gistId: initialSbConfig?.gistId ?? '',
 })
-let sbStatus = $ref(Supabase.getStatus())
+let sbStatus = $ref(GistSync.getStatus())
+const clampSyncValue = (value: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(min, Math.min(max, Math.floor(n)))
+}
+function normalizeSyncSettings() {
+  settingStore.learningPushDebounceMinutes = clampSyncValue(settingStore.learningPushDebounceMinutes, 1, 120, 10)
+  settingStore.dictionaryPushDebounceSeconds = clampSyncValue(settingStore.dictionaryPushDebounceSeconds, 1, 120, 2)
+  settingStore.dictionaryPullIntervalMinutes = clampSyncValue(settingStore.dictionaryPullIntervalMinutes, 0, 240, 30)
+}
+normalizeSyncSettings()
 watch(
   () => tabIndex,
   () => {
-    if (tabIndex === 5) sbStatus = Supabase.getStatus()
+    if (tabIndex === 6) sbStatus = GistSync.getStatus()
   }
 )
 
 let sbFormRules = {
-  url: [{ required: true, message: t('supabase_url_required'), trigger: 'blur' }],
-  key: [{ required: true, message: t('supabase_key_required'), trigger: 'blur' }],
+  token: [{ required: true, message: '请输入 GitHub Token', trigger: 'blur' }],
+  gistId: [{ required: true, message: '请输入 Gist ID', trigger: 'blur' }],
 }
 
 //能否使用同步数据功能,如果有自定义的文章里面有音频，则不可以
@@ -486,54 +490,33 @@ async function doSaveSbConfig() {
   if (configLoading) return
   showBackupGate = false
   configLoading = true
-  tempSbInstance = createClient(sbForm?.url, sbForm?.key)
+  GistSync.saveConfig(sbForm?.token, sbForm?.gistId)
+  tempSbInstance = GistSync.getInstance()
   try {
-    // 检测 typewords_data 表是否存在
-    const { data: existingData, error: checkError } = await tempSbInstance.from('typewords_data').select('type')
-    if (checkError) {
-      Supabase.setStatus('error', checkError?.message ?? t('table_not_exist'))
-      sbStatus = Supabase.getStatus()
-      Toast.error(t('table_not_exist'))
-    } else {
-      // 表已存在，检测是否需要插入默认数据
-      const rows = (existingData ?? []) as { type: string }[]
-      const existingTypes = rows.map(d => d.type)
-      const defaultData = [
-        { type: 'dict', data: {} },
-        { type: 'setting', data: {} },
-        { type: 'practice_word', data: {} },
-        { type: 'practice_article', data: {} },
-      ]
-      for (const item of defaultData) {
-        if (!existingTypes.includes(item.type)) {
-          await (tempSbInstance as any).from('typewords_data').insert(item)
-        }
-      }
-      const { data: hasVersionData, error: versionError } = await (tempSbInstance as any)
-        .from('typewords_data')
-        .select('type, data_version')
-        .in('type', ['dict', 'setting', 'practice_word', 'practice_article'])
-        .not('data_version', 'is', null)
-      if (versionError) {
-        throw new Error(versionError?.message ?? String(versionError))
-      }
-      const hasRemoteVersionData = Array.isArray(hasVersionData) && hasVersionData.length > 0
+    const typeList = ['dict', 'setting', 'practice_word', 'practice_article']
+    const { data: hasVersionData, error: versionError } = await (tempSbInstance as any)
+      .from('typewords_data')
+      .select('type, data_version')
+      .in('type', typeList)
+      .not('data_version', 'is', null)
+    if (versionError) {
+      throw new Error(versionError?.message ?? String(versionError))
+    }
+    const hasRemoteVersionData = Array.isArray(hasVersionData) && hasVersionData.length > 0
 
-      if (hasRemoteVersionData) {
-        showSbFirstSyncChoiceDialog = true
-      } else {
-        Supabase.setStatus('success')
-        sbStatus = Supabase.getStatus()
-        await onSbFirstSyncChoice('push_local')
-        Toast.success(t('save_success'))
-        Supabase.saveConfig(sbForm?.url, sbForm?.key)
-        transferOk()
-      }
+    if (hasRemoteVersionData) {
+      showSbFirstSyncChoiceDialog = true
+    } else {
+      GistSync.setStatus('success')
+      sbStatus = GistSync.getStatus()
+      await onSbFirstSyncChoice('push_local')
+      Toast.success(t('save_success'))
+      transferOk()
     }
   } catch (error) {
     const msg = (error as Error)?.message ?? String(error)
-    Supabase.setStatus('error', msg)
-    sbStatus = Supabase.getStatus()
+    GistSync.setStatus('error', msg)
+    sbStatus = GistSync.getStatus()
     Toast.error(t('error_occurred') + msg)
   } finally {
     configLoading = false
@@ -543,9 +526,9 @@ async function doSaveSbConfig() {
 function removeSbConfig() {
   sbFormRef?.validate(async valid => {
     if (valid) {
-      Supabase.removeConfig()
-      sbForm.url = ''
-      sbForm.key = ''
+      GistSync.removeConfig()
+      sbForm.token = ''
+      sbForm.gistId = ''
       sbStatus = { status: 'idle', statusMessage: undefined }
       Toast.success(t('clear_success'))
       setTimeout(() => {
@@ -613,10 +596,6 @@ function disable360() {
               <span>{{ $t('update_log') }}</span>
               <!--              <div class="red-point" v-if="runtimeStore.isNew"></div>-->
             </div>
-            <div class="tab" :class="tabIndex === 9 && 'active'" @click="tabIndex = 9">
-              <IconFluentPerson20Regular />
-              <span>{{ $t('about') }}</span>
-            </div>
           </div>
         </div>
         <div class="col-line"></div>
@@ -667,9 +646,9 @@ function disable360() {
           </div>
 
           <div v-if="tabIndex === 6">
-            <p class="text-red font-bold">过时功能：由于经常同步失败，不再推荐继续使用，请等待官方同步功能</p>
-            <!--          Supabase 设置  -->
-            <SettingItem :title="$t('supabase_config')" :desc="$t('supabase_config_desc')">
+            <p class="text-red font-bold">请使用 GitHub Gist 同步，建议先导出本地备份再进行首次同步。</p>
+            <!-- GitHub Gist 同步设置 -->
+            <SettingItem title="云端连接与备份（GitHub Gist）" desc="配置 GitHub Token 与 Gist ID 后，可将词典和学习记录同步到 Gist。配置仅保存在本地浏览器。">
               <div v-if="sbStatus.status !== 'idle'" class="mt-2 text-sm">
                 <span v-if="sbStatus.status === 'success'" class="text-green">{{ $t('sync_status_running') }}</span>
                 <span v-else-if="sbStatus.status === 'error'" class="text-red">
@@ -681,25 +660,27 @@ function disable360() {
 
             <div class="mb-6">
               <div>
-                {{ $t('supabase_website') }}
-                <a href="https://supabase.com/" target="_blank">https://supabase.com/</a>
+                GitHub Token 申请：
+                <a href="https://github.com/settings/tokens?type=beta" target="_blank"
+                  >https://github.com/settings/tokens?type=beta</a
+                >
               </div>
               <div>
-                {{ $t('supabase_tutorial') }}
-                <a href="https://www.kdocs.cn/l/cduLx52XXXgw" target="_blank">https://www.kdocs.cn/l/cduLx52XXXgw</a>
+                Gist 管理页面：
+                <a href="https://gist.github.com/" target="_blank">https://gist.github.com/</a>
               </div>
               <div>
-                {{ $t('supabase_intro', { appName: APP_NAME }) }}
+                建议创建一个 private gist，记录其 ID，并给 token 至少授予 gist 读写权限。
               </div>
             </div>
 
             <div class="relative">
               <Form ref="sbFormRef" :rules="sbFormRules" :model="sbForm">
-                <FormItem label="Url" prop="url">
-                  <BaseInput v-model="sbForm.url" />
+                <FormItem label="Token" prop="token">
+                  <BaseInput v-model="sbForm.token" />
                 </FormItem>
-                <FormItem label="Key" prop="key">
-                  <BaseInput v-model="sbForm.key" />
+                <FormItem label="Gist ID" prop="gistId">
+                  <BaseInput v-model="sbForm.gistId" />
                 </FormItem>
               </Form>
               <div class="flex justify-end">
@@ -708,7 +689,7 @@ function disable360() {
                 }}</BaseButton>
                 <BaseButton
                   size="large"
-                  @click="openSupabaseSaveGate"
+                  @click="openGistSaveGate"
                   :loading="configLoading"
                   :disabled="!canSyncToServe"
                   >{{ runtimeStore.isError ? $t('retry') : $t('save_config') }}</BaseButton
@@ -721,6 +702,42 @@ function disable360() {
                 <div class="text-red">{{ $t('custom_audio_sync_disabled') }}</div>
               </div>
             </div>
+
+            <div class="line my-3"></div>
+            <SettingItem
+              title="同步策略"
+              desc="学习推送防抖、词典推送防抖和词典定时拉取间隔。修改后自动保存到本地设置，并随数据同步。"
+            >
+              <Form :model="settingStore" class="mt-2 sync-strategy-form">
+                <FormItem label="学习推送防抖（分钟）">
+                  <BaseInput
+                    v-model.number="settingStore.learningPushDebounceMinutes"
+                    type="number"
+                    :min="1"
+                    :max="120"
+                    @change="normalizeSyncSettings"
+                  />
+                </FormItem>
+                <FormItem label="词典推送防抖（秒）">
+                  <BaseInput
+                    v-model.number="settingStore.dictionaryPushDebounceSeconds"
+                    type="number"
+                    :min="1"
+                    :max="120"
+                    @change="normalizeSyncSettings"
+                  />
+                </FormItem>
+                <FormItem label="词典定时拉取（分钟，0=关闭）">
+                  <BaseInput
+                    v-model.number="settingStore.dictionaryPullIntervalMinutes"
+                    type="number"
+                    :min="0"
+                    :max="240"
+                    @change="normalizeSyncSettings"
+                  />
+                </FormItem>
+              </Form>
+            </SettingItem>
           </div>
 
           <div class="body" v-if="tabIndex === 7">
@@ -764,10 +781,6 @@ function disable360() {
           <!--          日志-->
           <Log v-if="tabIndex === 8" />
 
-          <div v-if="tabIndex === 9" class="center flex-col">
-            <About />
-            <div class="text-md color-gray mt-10">Build {{ gitLastCommitHash }} {{ gitLastCommitTime }}</div>
-          </div>
         </div>
       </div>
     </div>
@@ -779,7 +792,7 @@ function disable360() {
         size="large"
         @click="doSaveSbConfig"
         :disabled="disabled"
-        v-if="pendingNextAction === 'supabase_save'"
+        v-if="pendingNextAction === 'gist_save'"
         >{{ runtimeStore.isError ? $t('retry') : $t('save_config') }}</BaseButton
       >
       <BaseButton
@@ -949,6 +962,24 @@ function disable360() {
 
     .line {
       border-bottom: 1px solid #c4c3c3;
+    }
+
+    :deep(.sync-strategy-form .form-item) {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.35rem;
+      margin-bottom: 0.75rem;
+    }
+
+    :deep(.sync-strategy-form .form-item > label) {
+      width: auto;
+      justify-content: flex-start;
+      margin-top: 0;
+    }
+
+    :deep(.sync-strategy-form .form-item > .flex-1) {
+      width: 100%;
+      flex: 0 0 auto;
     }
   }
 }

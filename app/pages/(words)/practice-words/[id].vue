@@ -65,6 +65,13 @@ let pendingPracticeSaveTimer: ReturnType<typeof setTimeout> | null = null
 let practiceSaveInProgress: Promise<void> | null = null
 let isQuickMarkWordList = $ref(false)
 
+const clampInt = (value: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(min, Math.min(max, Math.floor(n)))
+}
+const getLearningPushDebounceMs = () => clampInt(settingStore.learningPushDebounceMinutes, 1, 120, 10) * 60 * 1000
+
 /** 仅用于 visibilitychange 内 fetch：与 `!document.hidden` 一致 */
 const isFocus = ref(true)
 let taskWords = $ref<TaskWords>({
@@ -444,7 +451,7 @@ function savePracticeData() {
   pendingPracticeSaveTimer = setTimeout(() => {
     pendingPracticeSaveTimer = null
     void savePracticeDataIns()
-  }, 500)
+  }, getLearningPushDebounceMs())
 }
 
 function toggleConciseMode() {
@@ -495,8 +502,9 @@ watch(isIniting, n => {
       watch(
         () => statStore.spend,
         curr => {
-          if (curr % (30 * 1000) === 0 && curr !== 0) {
-            savePracticeData()
+          const checkpointMs = getLearningPushDebounceMs()
+          if (curr % checkpointMs === 0 && curr !== 0) {
+            void savePracticeDataIns()
           }
         }
       ),

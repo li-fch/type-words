@@ -11,7 +11,7 @@ import { useRoute, useRouter } from 'vue-router'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { useInit } from '@/core/composables/useInit.ts'
 import { useI18n } from 'vue-i18n'
-import { Supabase } from '@/core/utils/supabase.ts'
+import { GistSync } from '@/core/utils/gistSync.ts'
 import WordCollectPopover from '@/components/word/WordCollectPopover.vue'
 
 const router = useRouter()
@@ -51,7 +51,7 @@ const showIcon = $computed(() => {
 
 onMounted(() => {
   init()
-  window.umami?.track('sync', { check: Supabase.check() })
+  window.umami?.track('sync', { check: GistSync.check() })
 })
 
 function onMouseEnter() {
