@@ -65,6 +65,9 @@ export interface SettingState {
   ignoreSymbol: boolean // 过滤符号
   practiceSentence: boolean // 练习例句
   autoPlayFirstSentence: boolean // 单词发音结束后自动播放首条例句
+  learningPushDebounceMinutes: number // 学习数据推送防抖（分钟）
+  dictionaryPushDebounceSeconds: number // 词典数据推送防抖（秒）
+  dictionaryPullIntervalMinutes: number // 词典数据定时拉取（分钟，0=关闭）
 
   fsrsEasyLimit: number // 小于等于fsrsEasyLimit的卡片会评估为Easy
   fsrsGoodLimit: number // 小于等于fsrsEasyLimit且小于等于fsrsHardLimit的卡片会评估为Good
@@ -139,6 +142,9 @@ export const getDefaultSettingState = (): SettingState => ({
   ignoreSymbol: true,
   practiceSentence: false,
   autoPlayFirstSentence: true,
+  learningPushDebounceMinutes: 10,
+  dictionaryPushDebounceSeconds: 2,
+  dictionaryPullIntervalMinutes: 30,
   fsrsEasyLimit: 0,
   fsrsGoodLimit: 3,
   fsrsHardLimit: 6,

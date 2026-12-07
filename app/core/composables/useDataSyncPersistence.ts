@@ -30,10 +30,11 @@ import {
 import { type BaseState, getDefaultBaseState, getDefaultSettingState, useBaseStore, useSettingStore } from '../stores'
 import type { BackupData, SaveData, Snapshot } from '../types/types.ts'
 import { SyncDataType, CompareResult, DictType } from '../types/enum'
-import { Supabase } from '../utils/supabase'
+import { GistSync } from '../utils/gistSync'
 import { del, get, set } from 'idb-keyval'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { Toast } from '@/base'
+
+type SyncClient = { from: (table: string) => any }
 
 type RemoteMetaRow = {
   type: SyncDataType
@@ -51,7 +52,7 @@ type LocalPersistMeta = {
 }
 
 type SaveLocalAndSyncOptions = {
-  client?: SupabaseClient | null
+  client?: SyncClient | null
   pullWhenRemoteNewer?: boolean
   pushWhenLocalNewer?: boolean
   canSyncRemote?: boolean
@@ -83,10 +84,10 @@ function getPersistKey(type: SyncDataType): string {
   return type === SyncDataType.dict ? SAVE_DICT_KEY.key : SAVE_SETTING_KEY.key
 }
 
-function getSyncClient(client?: SupabaseClient | null): SupabaseClient | null {
+function getSyncClient(client?: SyncClient | null): SyncClient | null {
   if (client) return client
-  if (!Supabase.check()) return null
-  return Supabase.getInstance() as SupabaseClient
+  if (!GistSync.check()) return null
+  return GistSync.getInstance() as SyncClient
 }
 
 async function getLocalPersistMeta(type: SyncDataType): Promise<LocalPersistMeta | null> {
@@ -142,27 +143,27 @@ function applyDictData(store: ReturnType<typeof useBaseStore>, data: unknown) {
   }
 }
 
-async function fetchServerMeta(types: SyncDataType[], client?: SupabaseClient | null): Promise<RemoteMetaRow[] | null> {
+async function fetchServerMeta(types: SyncDataType[], client?: SyncClient | null): Promise<RemoteMetaRow[] | null> {
   const sb = getSyncClient(client)
   if (!sb) return null
   try {
     const { data, error } = await sb.from('typewords_data').select('type, updated_at, data_version').in('type', types)
     if (error) {
       console.log('sp-error', error)
-      Supabase.setStatus('error', error?.message ?? String(error))
+      GistSync.setStatus('error', error?.message ?? String(error))
       return null
     }
     return (data ?? []) as RemoteMetaRow[]
   } catch (error) {
     console.log('sp-error', error)
-    Supabase.setStatus('error', error?.message ?? String(error))
+    GistSync.setStatus('error', error?.message ?? String(error))
     return null
   }
 }
 
 async function fetchServerDatas(
   types: SyncDataType[],
-  client?: SupabaseClient | null
+  client?: SyncClient | null
 ): Promise<RemoteDataRow[] | null> {
   const sb = getSyncClient(client)
   if (!sb) return []
@@ -174,13 +175,13 @@ async function fetchServerDatas(
       .in('type', types)
     if (error) {
       console.log('sp-error', error)
-      Supabase.setStatus('error', error?.message ?? String(error))
+      GistSync.setStatus('error', error?.message ?? String(error))
       return []
     }
     return (data ?? []) as RemoteDataRow[]
   } catch (error) {
     console.log('sp-error', error)
-    Supabase.setStatus('error', error?.message ?? String(error))
+    GistSync.setStatus('error', error?.message ?? String(error))
     return []
   }
 }
@@ -209,7 +210,7 @@ async function compareResultByType(
   return shouldFetchRemote(localMeta.updated_at, remoteMeta.updated_at, remoteMeta.data_version, currentVersion)
 }
 
-async function upsertServerDatas(rows: RemoteDataRow[], client?: SupabaseClient | null): Promise<boolean> {
+async function upsertServerDatas(rows: RemoteDataRow[], client?: SyncClient | null): Promise<boolean> {
   const sb = getSyncClient(client)
   if (!sb) return false
   try {
@@ -219,12 +220,12 @@ async function upsertServerDatas(rows: RemoteDataRow[], client?: SupabaseClient 
     )
     const { error } = await (sb as any).from('typewords_data').upsert(rows, { onConflict: 'type' })
     if (error) {
-      Supabase.setStatus('error', error?.message ?? String(error))
+      GistSync.setStatus('error', error?.message ?? String(error))
       return false
     }
     return true
   } catch (e) {
-    Supabase.setStatus('error', (e as Error)?.message ?? String(e))
+    GistSync.setStatus('error', (e as Error)?.message ?? String(e))
     return false
   }
 }
@@ -356,7 +357,7 @@ export function useDataSyncPersistence() {
   const store = useBaseStore()
   const settingStore = useSettingStore()
 
-  async function pullIfRemoteNewer(type: SyncDataType, client?: SupabaseClient | null): Promise<RemoteDataRow | null> {
+  async function pullIfRemoteNewer(type: SyncDataType, client?: SyncClient | null): Promise<RemoteDataRow | null> {
     const remoteMetas = await fetchServerMeta([type], client)
     if (!remoteMetas) return null
     const remoteMetaMap = new Map(remoteMetas.map(item => [item.type, item]))
@@ -410,11 +411,11 @@ export function useDataSyncPersistence() {
         await upsertServerDatas(rows)
       }
 
-      if (Supabase.getStatus().status !== 'error') {
-        Supabase.setStatus('success')
+      if (GistSync.getStatus().status !== 'error') {
+        GistSync.setStatus('success')
       }
     } catch (error) {
-      Supabase.setStatus('error', error?.message ?? String(error))
+      GistSync.setStatus('error', error?.message ?? String(error))
     }
   }
 
@@ -447,23 +448,23 @@ export function useDataSyncPersistence() {
       const data_version = getDataVersion(type)
       await upsertServerDatas([{ type, data, data_version, updated_at }], options?.client)
     } finally {
-      if (Supabase.getStatus()?.status !== 'error') {
-        Supabase.setStatus('success')
+      if (GistSync.getStatus()?.status !== 'error') {
+        GistSync.setStatus('success')
       }
     }
   }
 
-  async function getRemoteData(type: SyncDataType, client?: SupabaseClient | null): Promise<RemoteDataRow | null> {
+  async function getRemoteData(type: SyncDataType, client?: SyncClient | null): Promise<RemoteDataRow | null> {
     const rows = await fetchServerDatas([type], client)
     return rows?.[0] ?? null
   }
 
-  async function getRemoteMeta(type: SyncDataType, client?: SupabaseClient | null): Promise<RemoteMetaRow | null> {
+  async function getRemoteMeta(type: SyncDataType, client?: SyncClient | null): Promise<RemoteMetaRow | null> {
     const rows = await fetchServerMeta([type], client)
     return rows?.[0] ?? null
   }
 
-  async function forcePushLocalDataToRemote(data: BackupData['val'], client?: SupabaseClient | null): Promise<boolean> {
+  async function forcePushLocalDataToRemote(data: BackupData['val'], client?: SyncClient | null): Promise<boolean> {
     let syncResult = true
     const updated_at = new Date().toISOString()
     const sb = getSyncClient(client)
@@ -490,11 +491,11 @@ export function useDataSyncPersistence() {
         const { error } = await (sb as any).from('typewords_data').upsert(rows, { onConflict: 'type' })
         if (error) {
           syncResult = false
-          Supabase.setStatus('error', error?.message ?? String(error))
+          GistSync.setStatus('error', error?.message ?? String(error))
         }
       } catch (error) {
         syncResult = false
-        Supabase.setStatus('error', error?.message ?? String(error))
+        GistSync.setStatus('error', error?.message ?? String(error))
       }
     } else {
       syncResult = false
@@ -508,7 +509,7 @@ export function useDataSyncPersistence() {
     return syncResult
   }
 
-  async function pullAllRemoteToLocal(client?: SupabaseClient | null): Promise<boolean> {
+  async function pullAllRemoteToLocal(client?: SyncClient | null): Promise<boolean> {
     const sb = getSyncClient(client)
     if (!sb) return false
     try {
@@ -518,7 +519,7 @@ export function useDataSyncPersistence() {
         .in('type', ALL_SYNC_TYPES)
         .not('data_version', 'is', null)
       if (error) {
-        Supabase.setStatus('error', error?.message ?? String(error))
+        GistSync.setStatus('error', error?.message ?? String(error))
         return false
       }
       const rows = (data ?? []) as RemoteDataRow[]
@@ -526,10 +527,10 @@ export function useDataSyncPersistence() {
       for (const type of ALL_SYNC_TYPES) {
         await applyRemoteDataByType(type, map.get(type) ?? null, store, settingStore)
       }
-      Supabase.setStatus('success')
+      GistSync.setStatus('success')
       return true
     } catch (error) {
-      Supabase.setStatus('error', error?.message ?? String(error))
+      GistSync.setStatus('error', error?.message ?? String(error))
       return false
     }
   }
@@ -560,8 +561,8 @@ export function useDataSyncPersistence() {
         item && result.push(item)
       })
       await set(LOCAL_FILE_KEY, result)
-      if (Supabase.check()) {
-        Supabase.setStatus('error', blockReason)
+      if (GistSync.check()) {
+        GistSync.setStatus('error', blockReason)
       }
       return { data, canSyncRemote: false }
     }
